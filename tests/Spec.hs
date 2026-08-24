@@ -15,12 +15,15 @@ import qualified Data.Text.Encoding as TE (encodeUtf8)
 
 instance Arbitrary BEncode where arbitrary = sized bencode'
 
+instance Arbitrary LBS.ByteString where
+    arbitrary = (LBS.fromStrict . TE.encodeUtf8 . T.pack) <$> arbitrary
+
 bencode' :: Int -> Gen BEncode
-bencode' 0 = oneof [BInt `fmap` arbitrary, (BString . pack) `fmap` arbitrary]
+bencode' 0 = oneof [BInt `fmap` arbitrary, BString `fmap` arbitrary]
 bencode' n = oneof [
-        BInt `fmap` arbitrary,
-        (BString . pack) `fmap` arbitrary :: Gen BEncode,
-        BList `fmap` (resize (n `div` 2) arbitrary),
+        BInt <$> arbitrary,
+        BString <$> arbitrary,
+        BList <$> resize (n `div` 2) arbitrary,
         (BDict . Map.fromList) `fmap` (resize (n `div` 2) arbitrary)
     ]
 
@@ -53,9 +56,8 @@ main = hspec $ do
         bRead "de" `shouldBe` Just (BDict Map.empty)
 
   describe "Data.BEncode decoding" $ do
-    -- TODO failing
-    -- it "is the inverse of encoding" $ property $ \bencode ->
-    --     (bRead . bPack) bencode == Just bencode
+    it "is the inverse of encoding" $ property $ \bencode ->
+        (bRead . bPack) bencode == Just bencode
     it "decodes int" $
         bPack (BInt 42) `shouldBe` "i42e"
     it "decodes null int" $

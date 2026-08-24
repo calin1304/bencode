@@ -30,7 +30,11 @@ import Data.List (sort)
 import Text.ParserCombinators.Parsec
 import qualified Data.ByteString.Lazy.Char8 as L
 import qualified Data.ByteString.Char8 as BS
+import qualified Data.ByteString.Lazy as LBS
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import Data.Binary
+import Control.Arrow ((>>>))
 
 import Data.BEncode.Lexer ( Token (..), lexer )
 
@@ -91,27 +95,40 @@ bString = fmap BString tstring
 bList :: BParser BEncode
 bList = withToken TList $ fmap BList (many bParse)
 
+guardMsg :: MonadFail m => Bool -> String -> m ()
+guardMsg b s = if not b then fail s else pure ()
+
+-- | Dictionary keys are stored as 'String', but on the wire they are raw
+--   byte strings. We encode\/decode them as UTF-8 so that the mapping
+--   between the two is lossless (unlike truncating each 'Char' to a byte).
+encodeKey :: String -> L.ByteString
+encodeKey = LBS.fromStrict . TE.encodeUtf8 . T.pack
+
+decodeKey :: L.ByteString -> BParser String
+decodeKey bs = case TE.decodeUtf8' (LBS.toStrict bs) of
+    Left _  -> fail "dictionary key is not valid UTF-8"
+    Right t -> pure (T.unpack t)
+
 bDict :: BParser BEncode
-bDict = withToken TDict $
-    fmap (BDict . Map.fromAscList) (checkList =<< many bAssocList)
-    where checkList lst = if lst /= sort lst
-                            then fail "dictionary not sorted"
-                            else return lst
-          bAssocList
-              = do str <- tstring
-                   value <- bParse
-                   return (L.unpack str,value)
+bDict = withToken TDict $ fmap (BDict . Map.fromAscList) (checkList =<< many bAssocList)
+  where
+    checkList lst = do
+        guardMsg (lst == sort lst) "dictionary not sorted"
+        pure lst
+    bAssocList = (,) <$> (tstring >>= decodeKey) <*> bParse
 
 bParse :: BParser BEncode
 bParse = bDict <|> bList <|> bString <|> bInt
+
+eitherToMaybe :: Either e a -> Maybe a
+eitherToMaybe (Left _)  = Nothing
+eitherToMaybe (Right x) = Just x
 
 {- | bRead is a conversion routine. It assumes a B-coded string as input
      and attempts a parse of it into a BEncode data type
 -}
 bRead :: L.ByteString -> Maybe BEncode
-bRead str = case parse bParse "" (lexer str) of
-              Left _err -> Nothing
-              Right b   -> Just b
+bRead =  eitherToMaybe . parse bParse "" . lexer
 
 -- | Render a BEncode structure to a B-coded string
 bShow :: BEncode -> ShowS
@@ -130,17 +147,38 @@ bShow = bShow'
         BList bl  -> sc 'l' . sList bl . sc 'e'
         BDict bd  -> sc 'd' . sDict bd . sc 'e'
 
+startTag :: BEncode -> BS.ByteString
+startTag v = BS.pack $ case v of
+    BInt _ -> "i"
+    BList _ -> "l"
+    BDict _ -> "d"
+    _ -> error "No start tag specified for " ++ show v
+
+endTag :: BS.ByteString
+endTag = BS.pack "e"
+
 bPack :: BEncode -> L.ByteString
 bPack be = L.fromChunks (bPack' be [])
-    where intTag = BS.pack "i"
-          colonTag = BS.pack ":"
-          endTag = BS.pack "e"
-          listTag = BS.pack "l"
-          dictTag = BS.pack "d"
-          sString s r = BS.pack (show (L.length s)) : colonTag : L.toChunks s ++ r
-          bPack' (BInt i) r = intTag : BS.pack (show i) : endTag : r
-          bPack' (BString s) r = sString s r
-          bPack' (BList bl) r = listTag : foldr bPack' (endTag : r) bl
-          bPack' (BDict bd) r = dictTag : foldr (\(k,v) -> sString (L.pack k) . bPack' v) (endTag : r) (Map.toAscList bd)
+  where 
+    intTag = BS.pack "i"
+    colonTag = BS.pack ":"
+    listTag = BS.pack "l"
+    dictTag = BS.pack "d"
+
+    sString s r =
+        BS.pack (show (length (LBS.unpack s)))
+          : colonTag
+          : L.toChunks s
+            ++ r
+    
+    bPack' (BString s) r = sString s r 
+    bPack' (BInt i)    r = intTag : BS.pack (show i) : endTag : r
+    bPack' (BList bl)  r = listTag : foldr bPack' (endTag : r) bl
+    bPack' (BDict bd)  r =
+        dictTag
+          : foldr
+              (\(k, v) -> sString (encodeKey k) . bPack' v)
+              (endTag : r)
+              (Map.toAscList bd)
 
 --check be = bShow be "" == L.unpack (bPack be)
