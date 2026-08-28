@@ -11,11 +11,13 @@ import Data.BEncode
 import Data.ByteString.Lazy (pack)
 import Control.Arrow (first)
 
-import qualified Data.ByteString.Lazy as LBS (fromStrict)
-import qualified Data.ByteString.Lazy.Char8 as CLBS
+import qualified Data.ByteString.Lazy as LBS
 import qualified Data.Text.Encoding as TE (encodeUtf8)
 
 instance Arbitrary BEncode where arbitrary = sized bencode'
+
+instance Arbitrary LBS.ByteString where
+    arbitrary = LBS.pack <$> arbitrary
 
 bencode' :: Int -> Gen BEncode
 bencode' 0 = oneof [BInt `fmap` arbitrary, (BString . pack) `fmap` arbitrary]
@@ -23,7 +25,7 @@ bencode' n = oneof [
         BInt `fmap` arbitrary,
         (BString . pack) `fmap` arbitrary :: Gen BEncode,
         BList `fmap` (resize (n `div` 2) arbitrary),
-        (BDict . Map.fromList . map (first (CLBS.unpack . pack))) `fmap` (resize (n `div` 2) arbitrary)
+        (BDict . Map.fromList) `fmap` (resize (n `div` 2) arbitrary)
     ]
 
 main :: IO ()

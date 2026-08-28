@@ -85,19 +85,19 @@ runParser parser b = case runB parser b of
 token :: BParser BEncode
 token = BParser $ \b -> Ok b b
 
-dict :: String -> BParser BEncode
+dict :: L.ByteString -> BParser BEncode
 dict name = BParser $ \b -> case b of
                               BDict bmap | Just code <- Map.lookup name bmap
                                    -> Ok code b
-                              BDict _ -> Error $ "Name not found in dictionary: " ++ name
-                              _ -> Error $ "Not a dictionary: " ++ name
+                              BDict _ -> Error $ "Name not found in dictionary: " ++ show name
+                              _ -> Error $ "Not a dictionary: " ++ show name
 
-list :: String -> BParser a -> BParser [a]
+list :: L.ByteString -> BParser a -> BParser [a]
 list name p
     = dict name >>= \lst ->
       BParser $ \b -> case lst of
                       BList bs -> foldr (cat . runB p) (Ok [] b) bs
-                      _ -> Error $ "Not a list: " ++ name
+                      _ -> Error $ "Not a list: " ++ show name
     where cat (Ok v _) (Ok vs b) = Ok (v:vs) b
           cat (Ok _ _) (Error str) = Error str
           cat (Error str) _ = Error str

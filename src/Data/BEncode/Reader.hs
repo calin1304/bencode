@@ -101,10 +101,10 @@ list br = breader $ \b -> case b of
 -- >>> runBReader (list $ list bstring) bs
 -- Right [["foo","bar"],[]]
 
-dict :: String -> BReader a -> BReader a
+dict :: L.ByteString -> BReader a -> BReader a
 dict name br = breader $ \b -> case b of
     BDict bmap | (Just code) <- Map.lookup name bmap -> runBReader br code
-    BDict _ -> Left $ "Name not found in dictionary: " ++ name
+    BDict _ -> Left $ "Name not found in dictionary: " ++ show name
     _ -> Left $ "Not a dictionary: " ++ show b
 -- ^ Read the values of a BDict corresponding to a string key
 --

@@ -43,7 +43,7 @@ type BParser a = GenParser Token () a
 data BEncode = BInt Integer
              | BString L.ByteString
              | BList [BEncode]
-             | BDict (Map String BEncode)
+             | BDict (Map L.ByteString BEncode)
                deriving (Eq, Ord, Show)
 
 instance Binary BEncode where
@@ -100,7 +100,7 @@ bDict = withToken TDict $
           bAssocList
               = do str <- tstring
                    value <- bParse
-                   return (L.unpack str,value)
+                   return (str,value)
 
 bParse :: BParser BEncode
 bParse = bDict <|> bList <|> bString <|> bInt
@@ -119,10 +119,10 @@ bShow = bShow'
   where
     sc = showChar
     ss = showString
-    sKV (k,v) = sString k (length k) . bShow' v
+    sKV (k,v) = sString k (L.length k) . bShow' v
     sDict dict = foldr ((.) . sKV) id (Map.toAscList dict)
     sList = foldr ((.) . bShow') id
-    sString str len = shows len . sc ':' . ss str
+    sString str len = shows len . sc ':' . shows str
     bShow' b =
       case b of
         BInt i    -> sc 'i' . shows i . sc 'e'
@@ -141,6 +141,6 @@ bPack be = L.fromChunks (bPack' be [])
           bPack' (BInt i) r = intTag : BS.pack (show i) : endTag : r
           bPack' (BString s) r = sString s r
           bPack' (BList bl) r = listTag : foldr bPack' (endTag : r) bl
-          bPack' (BDict bd) r = dictTag : foldr (\(k,v) -> sString (L.pack k) . bPack' v) (endTag : r) (Map.toAscList bd)
+          bPack' (BDict bd) r = dictTag : foldr (\(k,v) -> sString k . bPack' v) (endTag : r) (Map.toAscList bd)
 
 --check be = bShow be "" == L.unpack (bPack be)
