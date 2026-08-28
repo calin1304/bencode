@@ -10,7 +10,10 @@ import Test.QuickCheck
 import Data.BEncode
 import Data.ByteString.Lazy (pack)
 import Control.Arrow (first)
+import Data.Binary (encode, decode)
+import Data.List (sort)
 
+import qualified Data.ByteString.Lazy.Char8 as CLBS
 import qualified Data.ByteString.Lazy as LBS
 import qualified Data.Text.Encoding as TE (encodeUtf8)
 
@@ -63,6 +66,11 @@ main = hspec $ do
         bRead "i-e" `shouldBe` Nothing
         bRead "ie" `shouldBe` Nothing
 
+    it "packs dictionary keys in ascending (byte) order" $ property $ \m ->
+        case bRead (bPack $ BDict (Map.fromList m)) of
+            Just (BDict bd) -> Map.keys bd == sort (Map.keys bd)
+            _        -> False
+
   describe "Data.BEncode decoding" $ do
     it "is the inverse of encoding" $ property $ \bencode ->
         (bRead . bPack) bencode == Just bencode
@@ -92,6 +100,17 @@ main = hspec $ do
         let encode = LBS.fromStrict . TE.encodeUtf8
         bPack (BString (encode "café")) `shouldBe` encode "5:café"
         bPack (BList [BString (encode "你好"), BString (encode "中文")]) `shouldBe` "l6:\xe4\xbd\xa0\xe5\xa5\xbd\&6:\xe4\xb8\xad\xe6\x96\x87\&e"
+    it "string length prefix equals the UTF-8 byte length" $ property $ \s ->
+        let bs   = bPack (BString s)
+            n    = LBS.length s
+            pfx  = CLBS.takeWhile (/= ':') bs
+        in pfx == CLBS.pack (show n)
     it "decodes lists of lists" $
         bRead "l5:helloi42eli-1ei0ei1ei2ei3e4:fouree"
             `shouldBe` Just (BList [ BString "hello", BInt 42, bll])
+    
+
+  describe "Data.BEncode binary instances" $ do
+    it "is the inverse of itself" $ property $ \b ->
+      decode (encode b) == (b :: BEncode)
+
